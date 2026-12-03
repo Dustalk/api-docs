@@ -4,12 +4,13 @@
 openapi: 3.0.3
 info:
   title: ImageModel API（写真からの品目判定）
-  version: 2.2.0
+  version: 2.3.0
   description: |
     写真から粗大ごみの品目候補を出す REST API。**Dustalk の家庭系依頼**から使う。
 
-    開発環境のサーバは 2026-10-31 からこの形（v2.2.0）で動いている。Dustalk 本体側の組み込みは atlas #580 で相談中。
-    ⚠ `itemId` は今は Bubble 時代の id で、Postgres の uuid とは一致しない（品目マスタの受け渡しは atlas #577）。
+    開発環境のサーバは v2.2.0（2026-10-31）で動いている。v2.3.0（品目候補の受け渡し・feedback の期限なし）は未デプロイ。Dustalk 本体側の組み込みは atlas #580 で相談中。
+    ⚠ `itemId` は、`items` で候補を渡さないときは Bubble 時代の id で、Postgres の uuid とは一致しない。
+    候補を渡せば、その `id`（本体の uuid）がそのまま返る（atlas #577）。
 
     ## 呼び出しの流れ
 
@@ -32,8 +33,9 @@ info:
       面積が要るときは `bbox.width * bbox.height` で出せる
     - 大・小のある品目（ソファ(大)/(小) など）は、推定した寸法としきい値で決める。
       写真から決められないとき（冷蔵庫の容量など）は `sizeOptions` に候補を並べる
-    - `wardCode` を渡すと、その自治体の品目リストがあればそれを使う。なければ共通のリスト。
-      どちらを使ったかは `listSource` に入る
+    - `items`（品目候補）を渡すと、その中から選ぶ。`wardCode` より優先する（v2.3.0、atlas #577）
+    - `items` が無く `wardCode` を渡すと、その自治体の品目リストがあればそれを使う。なければ共通のリスト。
+      どれを使ったかは `listSource` に入る
     - 家電の型番・メーカー・年式の読み取りは**この API では行わない**（別の API で出す予定）
 
     ## 運用上の前提
@@ -44,7 +46,8 @@ info:
     | タイムアウト予算 | リクエスト全体 45 秒。使い切ると 503（`retryable: true`） |
     | 入力 | 1 枚 10MB。追加写真は合計 3 枚まで |
     | 形式 | image/jpeg, image/png, image/webp |
-    | `analysisId` の期限 | 30 日（案・未確定）。過ぎると撮り直しと確定結果の通知を受け付けない |
+    | 品目候補（`items`） | 1〜300 件、全体で 200KB まで。待ち時間と精度を測ったのは 57 品目（約 8.6KB）だけ |
+    | `analysisId` の期限 | 撮り直しは 30 日まで。確定結果の通知は期限なし（下書きは日数で失効しないため。atlas #580） |
 
     **クライアント側のタイムアウトは 45 秒より長く取ること。** 短いと、サーバが
     まだ処理中なのに切れて二重送信になる。エラーの `retryable` を見て再送の可否を決める。
@@ -110,6 +113,18 @@ paths:
                   description: |
                     Dustalk の依頼の内部 ID（任意）。記録だけして、あとで回収の実績と
                     突き合わせるために使う。判定の結果には影響しない。
+                items:
+                  type: string
+                  description: |
+                    その依頼で使える品目候補の **JSON 配列の文字列**（任意、v2.3.0）。渡すとこの中から選び、
+                    `wardCode` より優先する。撮り直しは同じ候補を使う（送り直さなくてよい）。
+
+                    形：`[{"id": "<uuid>", "name": "ピアノ", "description": "..."}]`（`description` は任意）
+                    - 1〜300 件、全体で 200KB まで。`name` は 100 字、`description` は 500 字まで
+                    - `id` は空でなく、重複しないこと。外れたら 400 `invalid_candidates`
+                    - `description` はプロンプトに入り、取り違えを減らすのに効く
+                    - 「その他(上記にないもの)」を入れてほしい。無いと、リストにない物は返さずに落とす
+                  example: '[{"id":"0b7c…","name":"ソファ(大)","description":"3人掛け以上"},{"id":"9f21…","name":"その他(上記にないもの)"}]'
       responses:
         "200":
           description: 判定成功
@@ -244,8 +259,6 @@ paths:
           $ref: "#/components/responses/AnalysisNotFound"
         "409":
           $ref: "#/components/responses/AnalysisConflict"
-        "410":
-          $ref: "#/components/responses/AnalysisExpired"
 
 components:
   securitySchemes:
@@ -274,11 +287,13 @@ components:
           description: ImageModel が判定ごとに発行する番号。撮り直しと確定結果の通知で使う。
         masterVersion:
           type: string
-          description: 判定に使った品目マスタの版。どの版で判定したかを後から追うために返す。
+          description: |
+            判定に使った品目マスタの版。どの版で判定したかを後から追うために返す。
+            候補を渡したときは `request#<候補の中身のハッシュ>`。
         listSource:
           type: string
-          enum: [ward, common]
-          description: "`ward` = 自治体の品目リスト / `common` = 共通の品目リスト"
+          enum: [request, ward, common]
+          description: "`request` = リクエストで渡された候補 / `ward` = 自治体の品目リスト / `common` = 共通の品目リスト"
         items:
           type: array
           description: 写っている物の候補。面積にかかわらず全部返す。
@@ -404,6 +419,7 @@ components:
             - invalid_image
             - invalid_request
             - unknown_ward
+            - invalid_candidates
             - too_many_photos
             - unauthorized
             - analysis_not_found
@@ -419,7 +435,7 @@ components:
     BadRequest:
       description: |
         入力の誤り。`invalid_image`（非対応の形式・サイズ超過）、`invalid_request`
-        （必須項目の欠け・JSON の形の誤り）、`unknown_ward`、`too_many_photos`
+        （必須項目の欠け・JSON の形の誤り）、`unknown_ward`、`invalid_candidates`（品目候補の形・上限の誤り）、`too_many_photos`
         （追加写真が合計 3 枚を超えた）。再送しても同じ。
       content:
         application/json:
@@ -451,8 +467,8 @@ components:
             retryable: false
     AnalysisExpired:
       description: |
-        `analysisId` の期限が切れている。撮り直しはできないので、最初から判定し直す。
-        確定結果の通知が期限切れになっても、Dustalk の依頼には影響しない。
+        `analysisId` の期限（30 日）が切れている。撮り直しはできないので、最初から判定し直す。
+        確定結果の通知には期限が無い（v2.3.0）。
       content:
         application/json:
           schema:
