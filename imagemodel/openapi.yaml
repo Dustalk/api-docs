@@ -4,11 +4,11 @@
 openapi: 3.0.3
 info:
   title: ImageModel API（写真からの品目判定）
-  version: 2.3.1
+  version: 2.4.0
   description: |
     写真から粗大ごみの品目候補を出す REST API。**Dustalk の家庭系依頼**から使う。
 
-    開発環境のサーバは 2026-12-03 から v2.3.0 で動いている。v2.3.1 は品目候補の上限を 300 件から 1,000 件に上げた版（atlas #576）。Dustalk 本体側の組み込みは atlas #580 で相談中。
+    開発環境のサーバは 2026-12-03 から v2.3.0 で動いている。v2.3.1 は品目候補の上限を 300 件から 1,000 件に上げた版（atlas #576）。v2.4.0 は判定のモデルを Claude Sonnet 5.5 に替えた版で、形は変わらない（落ちたときは Gemini で判定する）。Dustalk 本体側の組み込みは atlas #580 で相談中。
     ⚠ `itemId` は、`items` で候補を渡さないときは Bubble 時代の id で、Postgres の uuid とは一致しない。
     候補を渡せば、その `id`（本体の uuid）がそのまま返る（atlas #577）。
 
@@ -492,7 +492,7 @@ components:
             retryable: false
     UpstreamUnavailable:
       description: |
-        AI（Gemini）の失敗・タイムアウト。少し待って再送してよい。
+        AI（Claude・Gemini とも）の失敗・タイムアウト。少し待って再送してよい。
       content:
         application/json:
           schema:
