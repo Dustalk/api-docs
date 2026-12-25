@@ -1,0 +1,105 @@
+# 声の口（phone-agent）→ 頭脳（dustalk-concierge）の契約。手動管理。
+# 頭脳の側の実装は dustalk-concierge の src/app/api/voice/route.ts と src/concierge/voiceTurn.ts。
+openapi: 3.0.3
+info:
+  title: 声の口 API（phone-agent ⇄ AI コンシェルジュの頭脳）
+  version: 0.1.0-draft
+  description: |
+    電話の受付を、チャットと同じ頭脳（dustalk-concierge）で動かすための API。
+    phone-agent は **耳と口だけ** を持つ。聞き取った発言を1ターンごとに送り、返ってきた文を読み上げる。
+
+    ## 役割の分け方
+    | 側 | 持つもの |
+    |---|---|
+    | phone-agent | 電話の受け、聞き取り（STT）、読み上げ（TTS）、割り込み、つなぎの声、キーパッド、無言のときの呼びかけ |
+    | 頭脳 | 相手の特定（番号・キーパッド → 店舗・業者・家庭・それ以外）、用件の判断、承認の決まり、読み上げる文の言い回し、本体との口 |
+
+    - 読み上げる文は頭脳が作る（日付の読み方、肢の読み上げ、承認の前の復唱）。phone-agent は手を加えない。
+    - 承認になる「はい」は、頭脳がコードで判定する（LLM の読み取りでは承認しない）。
+    - 相手の表（番号 → 相手）は頭脳が持つ。phone-agent は顧客のデータを持たない。
+
+    ## 認証
+    phone-agent のサービス用の鍵を `Authorization: Bearer <VOICE_SERVICE_KEY>` で付ける。
+    頭脳に鍵が設定されていなければ 503。
+
+    ## 1通話の流れ
+    1. 着信したら `start`（かけられた番号・かけてきた番号）。挨拶か、キーパッドの案内が返る
+    2. 発言が終わるたびに `say`（書き起こし）。キーパッドが押されたら `digits`
+    3. `hangup: true` が返ったら、`speech` を読み上げてから切る
+
+    ## 暫定について
+    - 頭脳と本体の口は、いまシード（下書きは頭脳の手元に置く）。本体に電話用の読み書きの口ができたら差し替える。
+    - 人への転送（`transfer`）はまだ無い。
+servers:
+  - url: https://e4yupzqrwh.ap-northeast-1.awsapprunner.com
+    description: dev（ai-dev の App Runner）
+paths:
+  /api/voice:
+    post:
+      summary: 通話の出来事を1つ送り、読み上げる文を受け取る
+      operationId: voiceTurn
+      security:
+        - voiceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/StartEvent'
+                - $ref: '#/components/schemas/SayEvent'
+                - $ref: '#/components/schemas/DigitsEvent'
+              discriminator:
+                propertyName: event
+      responses:
+        '200':
+          description: 読み上げる文。頭脳の中で失敗したときも、お詫びの文を 200 で返す（通話を止めない）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoiceReply'
+        '400': { description: 出来事の形が違う }
+        '401': { description: 鍵が違う }
+        '503': { description: 頭脳に鍵が設定されていない }
+components:
+  securitySchemes:
+    voiceKey:
+      type: http
+      scheme: bearer
+  schemas:
+    CallId:
+      type: string
+      pattern: '^[\w.:-]{1,128}$'
+      description: 通話の id（LiveKit の room 名など）。頭脳はこの id ごとに会話の状態を持つ
+    StartEvent:
+      type: object
+      required: [callId, event]
+      properties:
+        callId: { $ref: '#/components/schemas/CallId' }
+        event: { type: string, enum: [start] }
+        dialed: { type: string, nullable: true, description: かけられた番号（窓口の番号）。E.164 か国内の表記 }
+        from: { type: string, nullable: true, description: かけてきた番号。非通知なら null }
+    SayEvent:
+      type: object
+      required: [callId, event, text]
+      properties:
+        callId: { $ref: '#/components/schemas/CallId' }
+        event: { type: string, enum: [say] }
+        text: { type: string, maxLength: 2000, description: 発言の書き起こし（1ターン分） }
+    DigitsEvent:
+      type: object
+      required: [callId, event, digits]
+      properties:
+        callId: { $ref: '#/components/schemas/CallId' }
+        event: { type: string, enum: [digits] }
+        digits: { type: string, pattern: '^[\d*#]{1,8}$' }
+    VoiceReply:
+      type: object
+      required: [speech, expect, hangup]
+      properties:
+        speech: { type: string, description: 読み上げる文（そのまま TTS に渡す） }
+        expect:
+          type: string
+          enum: [speech, speech_or_digits]
+          description: 次に待つもの。speech_or_digits なら、キーパッドの入力も受ける
+        hangup: { type: boolean, description: true なら、読み上げたあとに切る }

@@ -26,14 +26,17 @@ PhoneAgent（電話）・DustalkChat（チャット）・AI コンシェルジ�
 ├── README.md                     ← このファイル（索引）
 ├── redocly.yaml                  ← 5 サービスの定義（lint / build-docs）
 ├── .github/workflows/pages.yml   ← Redoc ビルド → Pages 公開
-├── phone/                        ← PhoneAgent（電話）→ Dustalk 本体（暫定・自動生成）
+├── phone/                        ← 【廃止予定】PhoneAgent（電話）→ Dustalk 本体（暫定・自動生成）。
+│                                    2026-12-25 に電話の受付を頭脳（コンシェルジュ）へ寄せたので、
+│                                    phone-agent は本体を直接呼ばなくなる。代わりは concierge/openapi.voice.yaml
 │   ├── openapi.yaml              ← OpenAPI 3.1（paths へ $ref）
 │   ├── paths/{intakes,requests,customers}.yaml
 │   └── components/schemas.yaml
 ├── chat/                         ← DustalkChat（チャット）→ Dustalk 本体（暫定）
 │   └── openapi.chat.yaml         ← OpenAPI 3.0.3
 ├── concierge/                    ← AI コンシェルジュ → Dustalk 本体（下書き・状況。案）
-│   └── openapi.concierge.yaml    ← OpenAPI 3.0.3
+│   ├── openapi.concierge.yaml    ← OpenAPI 3.0.3
+│   └── openapi.voice.yaml        ← 声の口（phone-agent）→ コンシェルジュの頭脳（2026-12-25〜。案）
 ├── imagemodel/                   ← Dustalk 本体 → ImageModel（写真からの品目判定・v2）
 │   └── openapi.yaml              ← OpenAPI 3.0.3
 └── gis/                          ← Dustalk 本体 → GIS（回収可否判定・実装済）
